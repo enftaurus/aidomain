@@ -1,7 +1,19 @@
 'use client'
 
-import { useState, useMemo, useRef } from 'react'
-import { X, ZoomIn, Activity, Thermometer, Wind, Waves, BarChart3, Zap, Maximize2 } from 'lucide-react'
+import { useState, useMemo } from 'react'
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  Brush,
+  ResponsiveContainer,
+  Legend,
+} from 'recharts'
+import { X, Activity, Thermometer, Wind, Waves, BarChart3, Zap, RefreshCw, ZoomIn } from 'lucide-react'
 
 export interface SignalDataPoint {
   timestamp: string | number
@@ -23,12 +35,12 @@ interface GraphMagnifierModalProps {
 }
 
 const METRIC_CONFIGS: Record<string, { label: string; unit: string; color: string; decimals: number; icon: any }> = {
-  vibration_rms: { label: 'Vibration RMS', unit: 'mm/s', color: 'var(--primary)', decimals: 3, icon: Activity },
-  rpm: { label: 'Fan Speed RPM', unit: 'RPM', color: '#60a5fa', decimals: 0, icon: Wind },
-  temperature: { label: 'Temperature', unit: '°C', color: '#f59e0b', decimals: 1, icon: Thermometer },
-  kurtosis: { label: 'Kurtosis', unit: '', color: '#ef4444', decimals: 2, icon: Waves },
-  crest_factor: { label: 'Crest Factor', unit: '', color: '#a78bfa', decimals: 2, icon: BarChart3 },
-  dominant_frequency: { label: 'Dominant Freq', unit: 'Hz', color: '#fb923c', decimals: 1, icon: Zap },
+  vibration_rms:      { label: 'Vibration RMS',  unit: 'mm/s', color: '#2563eb', decimals: 3, icon: Activity },
+  rpm:                { label: 'Fan Speed RPM',   unit: 'RPM',  color: '#16a34a', decimals: 0, icon: Wind },
+  temperature:        { label: 'Temperature',     unit: '°C',   color: '#d97706', decimals: 1, icon: Thermometer },
+  kurtosis:           { label: 'Kurtosis',        unit: '',     color: '#dc2626', decimals: 2, icon: Waves },
+  crest_factor:       { label: 'Crest Factor',    unit: '',     color: '#7c3aed', decimals: 2, icon: BarChart3 },
+  dominant_frequency: { label: 'Dominant Freq',   unit: 'Hz',   color: '#ea580c', decimals: 1, icon: Zap },
 }
 
 function fmtTs(val: string | number) {
@@ -40,8 +52,82 @@ function fmtTs(val: string | number) {
   }
 }
 
+/* ── Custom tooltip ──────────────────────────────────────────────────────── */
+function CustomTooltip({ active, payload, label, metricKey }: any) {
+  if (!active || !payload || !payload.length) return null
+  const cfg = METRIC_CONFIGS[metricKey] || METRIC_CONFIGS['vibration_rms']
+  const val = payload[0]?.value as number
+  return (
+    <div style={{
+      background: '#fff',
+      border: '1px solid #e2e8f0',
+      borderRadius: 8,
+      padding: '10px 14px',
+      boxShadow: '0 4px 16px rgba(0,0,0,.10)',
+      fontSize: 12,
+      minWidth: 160,
+    }}>
+      <div style={{ color: '#64748b', marginBottom: 5, fontSize: 10 }}>{fmtTs(label)}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: cfg.color, display: 'inline-block' }} />
+        <strong style={{ color: '#0f172a', fontSize: 14 }}>
+          {typeof val === 'number' ? val.toFixed(cfg.decimals) : val} {cfg.unit}
+        </strong>
+      </div>
+      <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 3 }}>{cfg.label}</div>
+    </div>
+  )
+}
+
+/* ── Stats bar ───────────────────────────────────────────────────────────── */
+function StatsBar({ values, cfg }: { values: number[]; cfg: typeof METRIC_CONFIGS[string] }) {
+  if (!values.length) return null
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const mean = values.reduce((a, b) => a + b, 0) / values.length
+  const latest = values.at(-1) ?? 0
+  const delta = latest - mean
+
+  const stat = (label: string, v: number) => (
+    <div style={{ textAlign: 'center', flex: 1 }}>
+      <div style={{ fontSize: 9, color: '#94a3b8', marginBottom: 2, textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{v.toFixed(cfg.decimals)}</div>
+      <div style={{ fontSize: 9, color: '#64748b' }}>{cfg.unit}</div>
+    </div>
+  )
+
+  return (
+    <div style={{
+      display: 'flex',
+      alignItems: 'stretch',
+      border: '1px solid #e2e8f0',
+      borderRadius: 8,
+      background: '#f8fafc',
+      overflow: 'hidden',
+      margin: '0 0 14px',
+    }}>
+      {stat('Min', min)}
+      <div style={{ width: 1, background: '#e2e8f0' }} />
+      {stat('Mean', mean)}
+      <div style={{ width: 1, background: '#e2e8f0' }} />
+      {stat('Max', max)}
+      <div style={{ width: 1, background: '#e2e8f0' }} />
+      {stat('Latest', latest)}
+      <div style={{ width: 1, background: '#e2e8f0' }} />
+      <div style={{ textAlign: 'center', flex: 1, padding: '8px 0' }}>
+        <div style={{ fontSize: 9, color: '#94a3b8', marginBottom: 2, textTransform: 'uppercase', letterSpacing: '.08em' }}>Δ vs Mean</div>
+        <div style={{ fontSize: 14, fontWeight: 700, color: delta > 0 ? '#dc2626' : '#16a34a' }}>
+          {delta > 0 ? '+' : ''}{delta.toFixed(cfg.decimals)}
+        </div>
+        <div style={{ fontSize: 9, color: '#64748b' }}>{cfg.unit}</div>
+      </div>
+    </div>
+  )
+}
+
+/* ── Main modal ─────────────────────────────────────────────────────────── */
 export function GraphMagnifierModal({
-  title = 'Magnified Signal Inspection',
+  title = 'Signal Inspection',
   machineId = 'M-001',
   data,
   initialMetric = 'vibration_rms',
@@ -49,342 +135,312 @@ export function GraphMagnifierModal({
 }: GraphMagnifierModalProps) {
   const [metricKey, setMetricKey] = useState<string>(initialMetric)
   const [windowSize, setWindowSize] = useState<number>(60)
-  const [tightZoom, setTightZoom] = useState<boolean>(true)
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
-  const svgRef = useRef<SVGSVGElement | null>(null)
+  const [brushStart, setBrushStart] = useState<number | undefined>(undefined)
+  const [brushEnd, setBrushEnd] = useState<number | undefined>(undefined)
+  const [selectedPt, setSelectedPt] = useState<SignalDataPoint | null>(null)
 
   const cfg = METRIC_CONFIGS[metricKey] || METRIC_CONFIGS['vibration_rms']
   const MetricIcon = cfg.icon
 
-  // Slice data based on selected window size
   const visibleData = useMemo(() => {
     if (!data || data.length === 0) return []
     return data.slice(-windowSize)
   }, [data, windowSize])
 
-  // Extract raw numerical values
-  const seriesValues = useMemo(() => {
-    return visibleData.map((d) => {
+  const chartData = useMemo(() =>
+    visibleData.map((d) => {
       const val = d[metricKey] ?? d[metricKey.replace('_', '')] ?? 0
-      return typeof val === 'number' ? val : parseFloat(val) || 0
-    })
-  }, [visibleData, metricKey])
+      return {
+        ts: typeof d.timestamp === 'number' ? d.timestamp : new Date(d.timestamp).getTime(),
+        value: typeof val === 'number' ? val : parseFloat(val) || 0,
+        raw: d,
+      }
+    }),
+    [visibleData, metricKey]
+  )
 
-  // Compute tight Y-axis bounds for minute variation inspection
-  const stats = useMemo(() => {
-    if (seriesValues.length === 0) return { min: 0, max: 1, mean: 0, delta: 0, latest: 0, yMin: 0, yMax: 1 }
-    const minRaw = Math.min(...seriesValues)
-    const maxRaw = Math.max(...seriesValues)
-    const sum = seriesValues.reduce((a, b) => a + b, 0)
-    const mean = sum / seriesValues.length
-    const latest = seriesValues.at(-1) ?? 0
-    const delta = maxRaw - minRaw
+  const seriesValues = chartData.map((d) => d.value)
 
-    // Padding calculation
-    let yMin = minRaw
-    let yMax = maxRaw
-    if (tightZoom) {
-      const pad = delta === 0 ? (maxRaw === 0 ? 1 : Math.abs(maxRaw) * 0.1) : delta * 0.15
-      yMin = minRaw - pad
-      yMax = maxRaw + pad
-    } else {
-      yMin = 0
-      yMax = Math.max(maxRaw * 1.2, 1)
-    }
+  const yMin = useMemo(() => {
+    if (!seriesValues.length) return 0
+    const spread = Math.max(...seriesValues) - Math.min(...seriesValues)
+    return Math.min(...seriesValues) - Math.max(spread * 0.15, 0.05)
+  }, [seriesValues])
 
-    return { min: minRaw, max: maxRaw, mean, delta, latest, yMin, yMax }
-  }, [seriesValues, tightZoom])
+  const yMax = useMemo(() => {
+    if (!seriesValues.length) return 1
+    const spread = Math.max(...seriesValues) - Math.min(...seriesValues)
+    return Math.max(...seriesValues) + Math.max(spread * 0.15, 0.05)
+  }, [seriesValues])
 
-  // Generate Y-axis tick marks (5 ticks)
-  const yTicks = useMemo(() => {
-    const ticks = []
-    const step = (stats.yMax - stats.yMin) / 4
-    for (let i = 0; i <= 4; i++) {
-      ticks.push(stats.yMin + step * i)
-    }
-    return ticks.reverse() // Top to bottom
-  }, [stats.yMin, stats.yMax])
+  const isZoomed =
+    brushStart !== undefined &&
+    brushEnd !== undefined &&
+    (brushStart > 0 || brushEnd < chartData.length - 1)
 
-  // Generate X-axis tick marks (up to 6 ticks)
-  const xTicks = useMemo(() => {
-    if (visibleData.length === 0) return []
-    const step = Math.max(1, Math.floor(visibleData.length / 5))
-    const ticks = []
-    for (let i = 0; i < visibleData.length; i += step) {
-      ticks.push({ idx: i, label: fmtTs(visibleData[i].timestamp) })
-    }
-    // Always include latest
-    if (ticks.at(-1)?.idx !== visibleData.length - 1) {
-      ticks.push({ idx: visibleData.length - 1, label: fmtTs(visibleData.at(-1)!.timestamp) })
-    }
-    return ticks
-  }, [visibleData])
-
-  // SVG polyline points (0..100 scale)
-  const points = useMemo(() => {
-    if (seriesValues.length < 2) return ''
-    const range = stats.yMax - stats.yMin || 1
-    return seriesValues
-      .map((val, i) => {
-        const x = (i / (seriesValues.length - 1)) * 100
-        const y = 100 - ((val - stats.yMin) / range) * 100
-        return `${x.toFixed(2)},${y.toFixed(2)}`
-      })
-      .join(' ')
-  }, [seriesValues, stats.yMin, stats.yMax])
-
-  // Hover detection handler
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!svgRef.current || seriesValues.length === 0) return
-    const rect = svgRef.current.getBoundingClientRect()
-    const mouseX = Math.max(0, Math.min(e.clientX - rect.left, rect.width))
-    const ratio = mouseX / rect.width
-    const index = Math.round(ratio * (seriesValues.length - 1))
-    setHoverIndex(Math.max(0, Math.min(index, seriesValues.length - 1)))
+  const resetZoom = () => {
+    setBrushStart(undefined)
+    setBrushEnd(undefined)
   }
 
-  const activePoint = hoverIndex !== null ? visibleData[hoverIndex] : visibleData.at(-1)
-  const activeValue = hoverIndex !== null ? seriesValues[hoverIndex] : stats.latest
+  // All available metrics present in data
+  const availableMetrics = Object.keys(METRIC_CONFIGS).filter((k) =>
+    visibleData.some((d) => d[k] != null)
+  )
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden bg-card border border-border shadow-2xl rounded-2xl">
-        {/* ── Modal Header ── */}
-        <div className="modal-header shrink-0 p-4 border-b border-border flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-primary/10 border border-primary/20">
-              <ZoomIn className="size-5 text-primary" />
+    <div
+      style={{
+        position: 'fixed', inset: 0, zIndex: 50,
+        display: 'grid', placeItems: 'center',
+        padding: 20,
+        background: 'rgba(0,0,0,.45)',
+      }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        style={{
+          width: 'min(900px, 95vw)',
+          maxHeight: '92vh',
+          display: 'flex',
+          flexDirection: 'column',
+          background: '#fff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 14,
+          boxShadow: '0 20px 60px rgba(0,0,0,.14)',
+          overflow: 'hidden',
+        }}
+        role="dialog"
+        aria-modal="true"
+      >
+        {/* ── Header ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '16px 20px', borderBottom: '1px solid #e2e8f0',
+          flexShrink: 0,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{
+              width: 32, height: 32, borderRadius: 8,
+              background: `${cfg.color}14`, display: 'grid', placeItems: 'center',
+              color: cfg.color,
+            }}>
+              <MetricIcon style={{ width: 16, height: 16 }} />
             </div>
             <div>
-              <div className="eyebrow flex items-center gap-2">
-                <span>{machineId}</span>
-                <span>•</span>
-                <span className="text-primary font-semibold">MAGNIFIED SIGNAL INSPECTOR</span>
+              <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '.1em' }}>
+                Signal Inspection · {machineId}
               </div>
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                {title} — <span style={{ color: cfg.color }}>{cfg.label}</span>
-              </h2>
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{title}</h2>
             </div>
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close dialog">
-            <X className="size-5" />
-          </button>
-        </div>
-
-        {/* ── Modal Body ── */}
-        <div className="overflow-y-auto flex-1 p-5 space-y-5">
-          {/* Controls Bar: Metric selector & Zoom toggles */}
-          <div className="flex items-center justify-between gap-4 flex-wrap bg-secondary/20 p-3 rounded-xl border border-border/50">
-            {/* Metric buttons */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {Object.entries(METRIC_CONFIGS).map(([key, item]) => {
-                const Icon = item.icon
-                const active = metricKey === key
-                return (
-                  <button
-                    key={key}
-                    onClick={() => setMetricKey(key)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                      active
-                        ? 'bg-primary text-primary-foreground shadow-md'
-                        : 'bg-secondary/40 hover:bg-secondary/80 text-muted-foreground'
-                    }`}
-                  >
-                    <Icon className="size-3.5" />
-                    <span>{item.label}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Time Window & Zoom Toggles */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1 bg-background p-1 rounded-lg border border-border text-xs">
-                <span className="text-muted-foreground px-1.5 text-[11px]">Window:</span>
-                {[15, 30, 60, 120].map((sec) => (
-                  <button
-                    key={sec}
-                    onClick={() => setWindowSize(sec)}
-                    className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                      windowSize === sec ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </div>
-
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {isZoomed && (
               <button
-                onClick={() => setTightZoom(!tightZoom)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                  tightZoom
-                    ? 'bg-amber-500/10 border-amber-500/40 text-amber-400'
-                    : 'bg-secondary/40 border-border text-muted-foreground'
-                }`}
+                onClick={resetZoom}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 5,
+                  padding: '5px 10px', border: '1px solid #e2e8f0',
+                  borderRadius: 6, background: '#f8fafc', fontSize: 11, fontWeight: 600,
+                  cursor: 'pointer', color: '#334155',
+                }}
               >
-                {tightZoom ? '🔍 Tight Zoom (Minute Variations)' : '📐 Full Baseline View'}
+                <RefreshCw style={{ width: 11, height: 11 }} /> Reset Zoom
               </button>
-            </div>
-          </div>
-
-          {/* KPI Statistics Snapshot Bar */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="panel p-3 border-border/60 bg-secondary/10">
-              <div className="text-[11px] text-muted-foreground font-medium uppercase">Active Reading</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5" style={{ color: cfg.color }}>
-                {activeValue.toFixed(cfg.decimals)} <span className="text-xs text-muted-foreground font-normal">{cfg.unit}</span>
-              </div>
-            </div>
-            <div className="panel p-3 border-border/60 bg-secondary/10">
-              <div className="text-[11px] text-muted-foreground font-medium uppercase">Window Minimum</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5 text-blue-400">
-                {stats.min.toFixed(cfg.decimals)} <span className="text-xs text-muted-foreground font-normal">{cfg.unit}</span>
-              </div>
-            </div>
-            <div className="panel p-3 border-border/60 bg-secondary/10">
-              <div className="text-[11px] text-muted-foreground font-medium uppercase">Window Maximum</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5 text-red-400">
-                {stats.max.toFixed(cfg.decimals)} <span className="text-xs text-muted-foreground font-normal">{cfg.unit}</span>
-              </div>
-            </div>
-            <div className="panel p-3 border-border/60 bg-secondary/10">
-              <div className="text-[11px] text-muted-foreground font-medium uppercase">Average Mean</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5 text-emerald-400">
-                {stats.mean.toFixed(cfg.decimals)} <span className="text-xs text-muted-foreground font-normal">{cfg.unit}</span>
-              </div>
-            </div>
-            <div className="panel p-3 border-border/60 bg-secondary/10">
-              <div className="text-[11px] text-muted-foreground font-medium uppercase">Peak-to-Peak Delta</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5 text-purple-400">
-                {stats.delta.toFixed(cfg.decimals + 1)} <span className="text-xs text-muted-foreground font-normal">{cfg.unit}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* High-Precision Interactive Graph Canvas */}
-          <div className="panel p-4 bg-background border-border shadow-inner relative">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <Maximize2 className="size-3.5 text-primary" />
-                HIGH-RESOLUTION TIME-SERIES CANVASES · {visibleData.length} samples
-              </span>
-              {activePoint && (
-                <span className="text-xs font-mono px-2.5 py-1 rounded bg-secondary/80 border border-border text-foreground">
-                  Timestamp: <strong>{fmtTs(activePoint.timestamp)}</strong> | {cfg.label}: <strong style={{ color: cfg.color }}>{activeValue.toFixed(cfg.decimals)} {cfg.unit}</strong>
-                </span>
-              )}
-            </div>
-
-            {/* SVG Plot Container with Axis Labels */}
-            <div className="relative flex items-stretch h-[280px] select-none">
-              {/* Y-Axis Numerical Labels */}
-              <div className="w-16 shrink-0 flex flex-col justify-between text-[11px] font-mono text-muted-foreground pr-2 text-right border-r border-border/50 py-1">
-                {yTicks.map((val, idx) => (
-                  <span key={idx} className="tabular-nums">
-                    {val.toFixed(cfg.decimals)}
-                  </span>
-                ))}
-              </div>
-
-              {/* SVG Canvas Area */}
-              <div className="flex-1 relative overflow-hidden ml-2">
-                {/* Horizontal Gridlines */}
-                <div className="absolute inset-0 flex flex-col justify-between pointer-events-none py-1">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <div key={i} className="border-b border-border/30 w-full" />
-                  ))}
-                </div>
-
-                {/* SVG Curve & Hover Crosshair */}
-                <svg
-                  ref={svgRef}
-                  viewBox="0 0 100 100"
-                  preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full cursor-crosshair"
-                  onMouseMove={handleMouseMove}
-                  onMouseLeave={() => setHoverIndex(null)}
-                >
-                  {/* Subtle Gradient Fill under curve */}
-                  <defs>
-                    <linearGradient id="magnifierGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={cfg.color} stopOpacity="0.25" />
-                      <stop offset="100%" stopColor={cfg.color} stopOpacity="0.0" />
-                    </linearGradient>
-                  </defs>
-
-                  {points && (
-                    <>
-                      <polygon
-                        points={`0,100 ${points} 100,100`}
-                        fill="url(#magnifierGrad)"
-                      />
-                      <polyline
-                        points={points}
-                        fill="none"
-                        stroke={cfg.color}
-                        strokeWidth="2.5"
-                        vectorEffect="non-scaling-stroke"
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                      />
-                    </>
-                  )}
-
-                  {/* Interactive Hover Vertical Line & Marker */}
-                  {hoverIndex !== null && seriesValues.length > 0 && (() => {
-                    const hX = (hoverIndex / (seriesValues.length - 1)) * 100
-                    const hVal = seriesValues[hoverIndex]
-                    const range = stats.yMax - stats.yMin || 1
-                    const hY = 100 - ((hVal - stats.yMin) / range) * 100
-                    return (
-                      <g>
-                        <line
-                          x1={hX}
-                          x2={hX}
-                          y1="0"
-                          y2="100"
-                          stroke="var(--foreground)"
-                          strokeDasharray="2 2"
-                          strokeWidth="1.5"
-                          vectorEffect="non-scaling-stroke"
-                          opacity="0.75"
-                        />
-                        <circle
-                          cx={hX}
-                          cy={hY}
-                          r="4"
-                          fill={cfg.color}
-                          stroke="#ffffff"
-                          strokeWidth="2"
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      </g>
-                    )
-                  })()}
-                </svg>
-              </div>
-            </div>
-
-            {/* X-Axis Timestamps */}
-            <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground mt-2 pl-16 pr-2 border-t border-border/50 pt-1.5">
-              {xTicks.map((tick, i) => (
-                <span key={i} className="tabular-nums">
-                  {tick.label}
-                </span>
-              ))}
-            </div>
+            )}
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              style={{
+                width: 30, height: 30, border: '1px solid #e2e8f0',
+                borderRadius: 7, background: '#f8fafc', cursor: 'pointer',
+                display: 'grid', placeItems: 'center', color: '#64748b',
+              }}
+            >
+              <X style={{ width: 14, height: 14 }} />
+            </button>
           </div>
         </div>
 
-        {/* ── Modal Footer ── */}
-        <div className="modal-actions p-4 border-t border-border bg-secondary/10 flex items-center justify-between">
-          <div className="text-xs text-muted-foreground flex items-center gap-2">
-            <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            Hover cursor over graph to inspect minute decimal variations at any timestamp
+        {/* ── Controls ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          padding: '10px 20px', borderBottom: '1px solid #f1f5f9',
+          flexShrink: 0, background: '#fafafa',
+        }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {availableMetrics.map((k) => {
+              const c = METRIC_CONFIGS[k]
+              const Ic = c.icon
+              const active = k === metricKey
+              return (
+                <button
+                  key={k}
+                  onClick={() => { setMetricKey(k); resetZoom(); setSelectedPt(null) }}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 5,
+                    padding: '5px 10px', border: `1px solid ${active ? c.color : '#e2e8f0'}`,
+                    borderRadius: 20, fontSize: 11, fontWeight: active ? 700 : 500,
+                    cursor: 'pointer',
+                    background: active ? `${c.color}12` : '#fff',
+                    color: active ? c.color : '#64748b',
+                    transition: 'all .15s',
+                  }}
+                >
+                  <Ic style={{ width: 11, height: 11 }} />
+                  {c.label}
+                </button>
+              )
+            })}
           </div>
-          <button className="button secondary text-xs px-4" onClick={onClose}>
-            Close Inspector
-          </button>
+
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 10, color: '#94a3b8' }}>Window:</span>
+            {[30, 60, 120, 300].map((w) => (
+              <button
+                key={w}
+                onClick={() => { setWindowSize(w); resetZoom() }}
+                style={{
+                  padding: '4px 8px', border: '1px solid #e2e8f0',
+                  borderRadius: 6, fontSize: 10, fontWeight: windowSize === w ? 700 : 500,
+                  cursor: 'pointer',
+                  background: windowSize === w ? '#2563eb' : '#fff',
+                  color: windowSize === w ? '#fff' : '#64748b',
+                }}
+              >
+                {w}s
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* ── Stats ── */}
+        <div style={{ padding: '12px 20px 0', flexShrink: 0 }}>
+          <StatsBar values={seriesValues} cfg={cfg} />
+        </div>
+
+        {/* ── Chart ── */}
+        <div style={{ flex: 1, minHeight: 0, padding: '0 20px 8px', overflow: 'hidden' }}>
+          {chartData.length === 0 ? (
+            <div style={{ display: 'grid', placeItems: 'center', height: 280, color: '#94a3b8', fontSize: 13 }}>
+              No data available
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height={340}>
+              <LineChart
+                data={chartData}
+                margin={{ top: 10, right: 20, left: -10, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                <XAxis
+                  dataKey="ts"
+                  tickFormatter={fmtTs}
+                  tick={{ fontSize: 10, fill: '#94a3b8' }}
+                  tickLine={false}
+                  axisLine={{ stroke: '#e2e8f0' }}
+                  minTickGap={50}
+                />
+                <YAxis
+                  domain={[yMin, yMax]}
+                  tick={{ fontSize: 10, fill: '#94a3b8' }}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(v) => v.toFixed(cfg.decimals)}
+                  width={58}
+                />
+                <Tooltip content={<CustomTooltip metricKey={metricKey} />} cursor={{ stroke: '#cbd5e1', strokeDasharray: '4 2', strokeWidth: 1 }} />
+
+                <Line
+                  type="monotone"
+                  dataKey="value"
+                  stroke={cfg.color}
+                  strokeWidth={2}
+                  dot={{ r: 2.5, fill: cfg.color, strokeWidth: 0 }}
+                  activeDot={{
+                    r: 6,
+                    fill: cfg.color,
+                    stroke: '#fff',
+                    strokeWidth: 2,
+                    style: { cursor: 'pointer', filter: `drop-shadow(0 0 4px ${cfg.color}66)` },
+                    onClick: (_: any, payload: any) => {
+                      setSelectedPt(payload?.payload?.raw ?? null)
+                    },
+                  }}
+                  isAnimationActive={false}
+                />
+
+                {/* Brush for drag-to-zoom */}
+                <Brush
+                  dataKey="ts"
+                  height={32}
+                  stroke="#e2e8f0"
+                  fill="#f8fafc"
+                  travellerWidth={7}
+                  startIndex={brushStart}
+                  endIndex={brushEnd}
+                  onChange={(r) => {
+                    if (r && typeof r.startIndex === 'number' && typeof r.endIndex === 'number') {
+                      setBrushStart(r.startIndex)
+                      setBrushEnd(r.endIndex)
+                    }
+                  }}
+                  tickFormatter={fmtTs}
+                >
+                  <LineChart data={chartData}>
+                    <Line type="monotone" dataKey="value" stroke={cfg.color} strokeWidth={1} dot={false} isAnimationActive={false} />
+                  </LineChart>
+                </Brush>
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+
+        {/* ── Selected point ── */}
+        {selectedPt && (
+          <div style={{
+            margin: '0 20px 12px',
+            padding: '10px 14px',
+            border: `1px solid ${cfg.color}33`,
+            borderRadius: 8,
+            background: `${cfg.color}07`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexShrink: 0,
+          }}>
+            <div style={{ fontSize: 11 }}>
+              <span style={{ color: '#94a3b8' }}>Selected · </span>
+              <strong style={{ color: '#0f172a' }}>
+                {cfg.label}:{' '}
+                {(() => {
+                  const v = selectedPt[metricKey] ?? selectedPt[metricKey.replace('_', '')]
+                  return typeof v === 'number' ? v.toFixed(cfg.decimals) : '—'
+                })()}{' '}
+                {cfg.unit}
+              </strong>
+              <span style={{ color: '#94a3b8', marginLeft: 8, fontSize: 10 }}>
+                @ {fmtTs(selectedPt.timestamp)}
+              </span>
+            </div>
+            <button
+              onClick={() => setSelectedPt(null)}
+              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16, padding: '2px 4px', lineHeight: 1 }}
+            >×</button>
+          </div>
+        )}
+
+        {/* ── Footer ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '10px 20px 14px', borderTop: '1px solid #f1f5f9',
+          flexShrink: 0, background: '#fafafa', fontSize: 10, color: '#94a3b8',
+        }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <ZoomIn style={{ width: 11, height: 11 }} />
+            Drag the brush bar below the chart to zoom into a time range · Click any data point to inspect it
+          </span>
+          <span>{chartData.length} data points</span>
         </div>
       </div>
     </div>

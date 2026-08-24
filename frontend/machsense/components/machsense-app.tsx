@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Activity, AlertTriangle, ArrowLeft, Bell, CheckCircle2, ChevronRight, CircleStop, Cpu, Factory, LineChart, LogOut, Menu, Plus, Radar, Search, Settings, Siren, Sparkles, Trash2, User, UserPlus, Wrench, X, Zap } from 'lucide-react'
-import { LiveTimeSeries } from '@/components/live-time-series'
+import { BklitTimeSeries } from '@/components/bklit-time-series'
 import { HardwareStream } from '@/components/hardware-stream'
 import { MLPredictorPanel } from '@/components/ml-predictor-panel'
 import { assess, appendEvent, createAlert, getNow, scheduleMaintenance, seedState, shutdownMachine, startMachine, stepTelemetry, updateMachineMode, type Machine, type MockState, type Role, type SimMode, type MachineStatus } from '@/lib/mock-service'
@@ -137,39 +137,101 @@ function Login() {
 function Landing() {
   const router = useRouter()
   return (
-    <main className="landing">
-      <div className="landing-nav">
-        <Logo />
-        <button className="button secondary" onClick={() => router.push('/login')}>Explore Dashboard <ChevronRight className="size-4" /></button>
-      </div>
-      <div className="landing-grid">
-        <section className="landing-copy">
-          <div className="eyebrow"><span className="pulse-dot" /> Industrial intelligence, made accountable</div>
-          <h1>Know what your machines are telling you.</h1>
-          <p>MachSense turns noisy industrial signals into clear, explainable decisions — before downtime becomes a crisis.</p>
-          <div className="landing-actions">
-            <button className="button primary large" onClick={() => router.push('/login')}>Explore Dashboard <ChevronRight className="size-4" /></button>
-            <button className="button ghost large" onClick={() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })}>See How It Works</button>
-          </div>
-        </section>
-        <section className="hero-visual">
-          <div className="hero-console">
-            <div className="console-top"><span>LIVE / NORTHSTAR FACTORY</span><span>4 MACHINES ONLINE</span></div>
-            <div className="console-body">
-              <div className="eyebrow">Fleet signal map</div>
-              <h2>Operational clarity</h2>
-              <div className="console-radar">
-                <div className="radar-ring one" /><div className="radar-ring two" /><div className="radar-sweep" />
-                <div className="radar-node n1" /><div className="radar-node n2" /><div className="radar-node n3" />
-              </div>
+    <main className="landing-hero">
+      {/* ── Full-bleed looping video background ── */}
+      <video
+        className="hero-video"
+        src="/hero-bg.mp4"
+        autoPlay
+        muted
+        loop
+        playsInline
+        aria-hidden="true"
+      />
+      {/* Dark gradient overlay */}
+      <div className="hero-overlay" />
+
+      {/* ── Floating nav ── */}
+      <nav className="hero-nav">
+        <div className="hero-nav-logo">
+          <span className="brand-mark" style={{ background: 'rgba(255,255,255,.12)', border: '1px solid rgba(255,255,255,.25)', color: '#fff' }}>
+            <Radar className="size-5" />
+          </span>
+          <span style={{ color: '#fff', fontSize: 18, fontWeight: 700, letterSpacing: '-.03em' }}>
+            Mach<span style={{ color: '#60a5fa' }}>Sense</span>
+          </span>
+        </div>
+        <button className="hero-nav-btn" onClick={() => router.push('/login')}>
+          Sign In <ChevronRight className="size-4" />
+        </button>
+      </nav>
+
+      {/* ── Hero content ── */}
+      <div className="hero-content">
+        {/* Eyebrow badge */}
+        <div className="hero-eyebrow anim-fade-up" style={{ animationDelay: '0ms' }}>
+          <span className="hero-live-dot" />
+          Industrial AI · Live Telemetry · Explainable Decisions
+        </div>
+
+        {/* Animated headline — each word staggers in */}
+        <h1 className="hero-headline">
+          {['Know', 'what', 'your', 'machines', 'are', 'telling', 'you.'].map((word, i) => (
+            <span
+              key={i}
+              className="hero-word anim-word"
+              style={{ animationDelay: `${200 + i * 90}ms` }}
+            >
+              {word}
+            </span>
+          ))}
+        </h1>
+
+        {/* Sub-text */}
+        <p className="hero-sub anim-fade-up" style={{ animationDelay: '900ms' }}>
+          MachSense turns noisy industrial signals into clear, explainable decisions —<br />
+          before downtime becomes a crisis.
+        </p>
+
+        {/* CTAs */}
+        <div className="hero-actions anim-fade-up" style={{ animationDelay: '1100ms' }}>
+          <button className="hero-cta-primary" onClick={() => router.push('/login')}>
+            Explore Dashboard <ChevronRight className="size-5" />
+          </button>
+          <button
+            className="hero-cta-ghost"
+            onClick={() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })}
+          >
+            See How It Works
+          </button>
+        </div>
+
+        {/* Floating stat chips */}
+        <div className="hero-stats anim-fade-up" style={{ animationDelay: '1350ms' }}>
+          {[
+            { label: 'Uptime', value: '98.1%', color: '#4ade80' },
+            { label: 'Machines Live', value: '4', color: '#60a5fa' },
+            { label: 'Alerts Prevented', value: '14', color: '#f59e0b' },
+            { label: 'AI Confidence', value: '94%', color: '#a78bfa' },
+          ].map((s) => (
+            <div key={s.label} className="hero-stat-chip">
+              <span className="hero-stat-value" style={{ color: s.color }}>{s.value}</span>
+              <span className="hero-stat-label">{s.label}</span>
             </div>
-          </div>
-        </section>
+          ))}
+        </div>
       </div>
-      <section id="how-it-works" className="landing-footer">
-        <span>01 · Detect</span><span>02 · Explain</span><span>03 · Decide</span>
-        <strong>AI detects. Humans decide.</strong>
-      </section>
+
+      {/* ── Bottom ticker ── */}
+      <div id="how-it-works" className="hero-ticker">
+        <div className="hero-ticker-track">
+          {[...Array(2)].flatMap(() =>
+            ['01 · Detect Anomalies', '02 · Explain Signals', '03 · Human Decision', '04 · Prevent Downtime', '05 · Save Costs'].map((t) => (
+              <span key={t + Math.random()} className="hero-ticker-item">{t}</span>
+            ))
+          )}
+        </div>
+      </div>
     </main>
   )
 }
@@ -1144,7 +1206,7 @@ function PageContent({
             </div>
             <button className="button secondary" onClick={() => onMachine(current.id)}>Open machine command view</button>
           </div>
-          <LiveTimeSeries machine={current} mode={current.status === 'CRITICAL' ? 'critical' : current.status === 'WARNING' ? 'warning' : 'normal'} />
+          <BklitTimeSeries machine={current} mode={current.status === 'CRITICAL' ? 'critical' : current.status === 'WARNING' ? 'warning' : 'normal'} />
         </div>
 
         <div className="panel ai-panel">
@@ -1336,7 +1398,7 @@ function MachineDetail({
             </div>
             <span className="live-chart-label"><i /> {machine.status === 'STOPPED' ? 'STOPPED · TELEMETRY PAUSED' : 'LIVE'}</span>
           </div>
-          <LiveTimeSeries machine={machine} mode={machine.status === 'CRITICAL' ? 'critical' : machine.status === 'WARNING' ? 'warning' : 'normal'} />
+          <BklitTimeSeries machine={machine} mode={machine.status === 'CRITICAL' ? 'critical' : machine.status === 'WARNING' ? 'warning' : 'normal'} />
           <div className="signal-legend">
             <span><i className="legend-dot blue" /> Actual RMS</span>
             <span><i className="legend-dot amber" /> Baseline</span>
