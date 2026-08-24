@@ -1,6 +1,32 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import Optional, Dict, Any
 from datetime import datetime
+
+
+# ── ML Predict Schemas ────────────────────────────────────────────────────────
+
+class MLPredictInput(BaseModel):
+    machine_id: Optional[str] = "M-002"
+    rpm: float = 1485.0
+    temperature: float = 54.0
+    accel_x: float = 0.02
+    accel_y: float = 0.02
+    accel_z: float = 0.98
+    vibration_rms: float = 1.7
+    kurtosis: float = 3.2
+    crest_factor: float = 2.8
+    dominant_frequency: float = 24.8
+    harmonic_ratio: float = 0.12
+
+
+class MLPredictOutput(BaseModel):
+    fault_type: str
+    fault_confidence: float
+    fault_probabilities: Dict[str, float]
+    condition: str
+    condition_confidence: float
+    condition_probabilities: Dict[str, float]
+    features_used: Dict[str, float]
 
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
@@ -123,10 +149,17 @@ class AlertCreate(BaseModel):
     confidence: Optional[float] = None
     evidence: Optional[str] = None
     recommended_action: Optional[str] = None
+    fault_type: Optional[str] = "UNKNOWN"
+    source: Optional[str] = None  # ENGINEER | ADMIN | AI (SYSTEM set by server)
 
 
 class AlertUpdate(BaseModel):
     status: Optional[str] = None
+
+
+class AlertFeedbackPayload(BaseModel):
+    is_correct: bool
+    feedback_notes: Optional[str] = None
 
 
 class AlertOut(BaseModel):
@@ -140,6 +173,11 @@ class AlertOut(BaseModel):
     status: str
     evidence: Optional[str] = None
     recommended_action: Optional[str] = None
+    fault_type: Optional[str] = None
+    source: Optional[str] = None
+    is_correct: Optional[bool] = None
+    feedback_notes: Optional[str] = None
+    feedback_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
 

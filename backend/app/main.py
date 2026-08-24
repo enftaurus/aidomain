@@ -21,12 +21,14 @@ from app.routers import (
     telemetry,
     recommendations,
     audit,
+    esp32,
+    ml,
 )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup: initialise DB and seed defaults."""
+    """Startup: initialise DB, seed defaults, and load ML models."""
     logger.info("MachSense starting up...")
     init_db()
     db = SessionLocal()
@@ -35,6 +37,8 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     settings.ensure_report_dir()
+    from app.services.ml_service import load_ml_models
+    load_ml_models()
     logger.info("MachSense ready.")
     yield
     logger.info("MachSense shutting down.")
@@ -67,6 +71,8 @@ app.include_router(reports.router)
 app.include_router(telemetry.router)
 app.include_router(recommendations.router)
 app.include_router(audit.router)
+app.include_router(esp32.router)
+app.include_router(ml.router)
 
 
 # ── Health Check ──────────────────────────────────────────────────────────────

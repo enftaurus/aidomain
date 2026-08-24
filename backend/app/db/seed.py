@@ -1,5 +1,6 @@
 """Seed the database with default users and machines."""
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from app.db.models.user import User
 from app.db.models.machine import Machine
 from app.core.security import hash_password
@@ -7,8 +8,27 @@ from app.core.logging import logger
 
 
 def seed_db(db: Session) -> None:
+    _migrate_alert_columns(db)
     _seed_users(db)
     _seed_machines(db)
+
+
+def _migrate_alert_columns(db: Session) -> None:
+    """Add new alert columns to existing DB without Alembic (SQLite safe)."""
+    migrations = [
+        "ALTER TABLE alerts ADD COLUMN fault_type VARCHAR(50) DEFAULT 'UNKNOWN'",
+        "ALTER TABLE alerts ADD COLUMN source VARCHAR(20) DEFAULT 'SYSTEM'",
+        "ALTER TABLE alerts ADD COLUMN is_correct BOOLEAN DEFAULT NULL",
+        "ALTER TABLE alerts ADD COLUMN feedback_notes TEXT DEFAULT NULL",
+        "ALTER TABLE alerts ADD COLUMN feedback_at DATETIME DEFAULT NULL",
+        "ALTER TABLE telemetry ADD COLUMN humidity FLOAT DEFAULT NULL",
+    ]
+    for sql in migrations:
+        try:
+            db.execute(text(sql))
+            db.commit()
+        except Exception:
+            db.rollback()  # Column already exists — safe to ignore
 
 
 def _seed_users(db: Session) -> None:

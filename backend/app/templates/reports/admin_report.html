@@ -247,6 +247,65 @@
   ⚠ Risk Level: {{ ai.risk_level }} &nbsp;|&nbsp; {{ ai.condition }}
 </div>
 
+<!-- Fault Classification & Weekly Occurrences -->
+<div class="section-heading">Fault Classification & Weekly Occurrences</div>
+<div style="background:#f8f9fc; border:1px solid #e2e8f0; border-radius:4px; padding:10px 14px; margin-bottom:12px;">
+  <div style="font-size:10pt; font-weight:700; color:#16213e; margin-bottom:6px;">
+    Primary Fault Selection: <span style="color:#e94560; font-size:11pt;">{{ fault_type_label }}</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:35%;">Fault Mode</th>
+        <th style="width:20%; text-align:center;">Weekly Count</th>
+        <th style="width:45%;">Historical Distribution</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for bar in fault_bars %}
+      <tr {% if bar.label == fault_type_label %}style="background:#fee2e2;"{% endif %}>
+        <td><strong>{{ bar.label }}</strong></td>
+        <td style="text-align:center; font-weight:700;">{{ bar.count }}×</td>
+        <td>
+          <div style="background:#e2e8f0; border-radius:3px; height:10px; overflow:hidden;">
+            <div style="background:{% if bar.label == fault_type_label %}#e94560{% else %}#16213e{% endif %}; width:{{ bar.pct }}%; height:100%;"></div>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Telemetry Trend Log -->
+{% if telemetry_series %}
+<div class="section-heading">Recent Telemetry Trend</div>
+<table style="font-size:8.5pt; margin-bottom:12px;">
+  <thead>
+    <tr>
+      <th>Time</th>
+      <th style="text-align:right;">RPM</th>
+      <th style="text-align:right;">Temp (°C)</th>
+      <th style="text-align:right;">RMS (mm/s)</th>
+      <th style="text-align:right;">Kurtosis</th>
+      <th style="text-align:right;">Crest</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for t in telemetry_series %}
+    <tr>
+      <td style="font-family:monospace;">{{ t.timestamp }}</td>
+      <td style="text-align:right;">{{ t.rpm }}</td>
+      <td style="text-align:right;">{{ t.temperature }}</td>
+      <td style="text-align:right; font-weight:bold; color:#e94560;">{{ t.vibration_rms }}</td>
+      <td style="text-align:right;">{{ t.kurtosis }}</td>
+      <td style="text-align:right;">{{ t.crest_factor }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
 <!-- Issue Summary -->
 <div class="section-heading">Issue Detected</div>
 <div class="ai-summary">

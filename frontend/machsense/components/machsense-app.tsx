@@ -4,12 +4,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Activity, AlertTriangle, ArrowLeft, Bell, CheckCircle2, ChevronRight, CircleStop, Cpu, Factory, LineChart, LogOut, Menu, Plus, Radar, Search, Settings, Siren, Sparkles, Trash2, User, UserPlus, Wrench, X, Zap } from 'lucide-react'
 import { LiveTimeSeries } from '@/components/live-time-series'
-import { assess, appendEvent, createAlert, getNow, scheduleMaintenance, seedState, shutdownMachine, startMachine, stepTelemetry, updateMachineMode, type Machine, type MockState, type Role, type SimMode } from '@/lib/mock-service'
+import { HardwareStream } from '@/components/hardware-stream'
+import { MLPredictorPanel } from '@/components/ml-predictor-panel'
+import { assess, appendEvent, createAlert, getNow, scheduleMaintenance, seedState, shutdownMachine, startMachine, stepTelemetry, updateMachineMode, type Machine, type MockState, type Role, type SimMode, type MachineStatus } from '@/lib/mock-service'
 import { authApi } from '@/lib/api/auth'
 import { alertsApi } from '@/lib/api/alerts'
 import { machinesApi } from '@/lib/api/machines'
 import { maintenanceApi } from '@/lib/api/maintenance'
 import { engineersApi } from '@/lib/api/engineers'
+import { esp32Api } from '@/lib/api/esp32'
 
 type Props = { initialRole?: Role }
 
@@ -32,6 +35,10 @@ const initialAssignments: Assignment[] = [
   { machineId: 'M-004', engineerName: 'Lead Reliability Engineer', engineerEmail: '1602-24-748-062@vce.ac.in' },
 ]
 
+// Hardware machine ID (ESP32 sends machine_id=1 which maps to M-001)
+const HW_MACHINE_ID = 'M-001'
+const HW_BACKEND_ID = 1
+
 const ENGINEER_LIST = [
   { id: 'eng-1', name: 'Lead Reliability Engineer', email: '1602-24-748-062@vce.ac.in', role: 'Lead Reliability Engineer', phone: '+91 98765 43210' },
 ]
@@ -52,12 +59,14 @@ function Badge({ status }: { status: string }) {
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true">
-        <div className="modal-header">
+      <div className="modal max-h-[90vh] flex flex-col overflow-hidden max-w-xl w-full" role="dialog" aria-modal="true">
+        <div className="modal-header shrink-0">
           <h2>{title}</h2>
           <button className="icon-button" onClick={onClose} aria-label="Close dialog"><X /></button>
         </div>
-        {children}
+        <div className="modal-body overflow-y-auto flex-1 space-y-3 pr-1">
+          {children}
+        </div>
       </div>
     </div>
   )
@@ -241,9 +250,9 @@ function Workspace({ role }: { role: Role }) {
     : pathname.includes('machines') ? 'Machines'
     : 'Dashboard'
 
-  // Sync real machine status from FastAPI backend
+  // Sync real machines & alerts from FastAPI backend
   useEffect(() => {
-    async function syncBackendMachines() {
+    async function syncBackendData() {
       try {
         const loginEmail = role === 'admin' ? DEMO_ACCOUNTS.admin.email : DEMO_ACCOUNTS.engineer.email
         const loginPass = role === 'admin' ? DEMO_ACCOUNTS.admin.pass : DEMO_ACCOUNTS.engineer.pass
@@ -269,12 +278,70 @@ function Workspace({ role }: { role: Role }) {
             })
           }))
         }
+
+        const backendAlerts = await alertsApi.list()
+        if (backendAlerts && backendAlerts.length > 0) {
+          const formatted = backendAlerts.map(ba => ({
+            id: String(ba.id),
+            machineId: `M-${String(ba.machine_id).padStart(3, '0')}`,
+            level: (ba.severity === 'CRITICAL' || ba.severity === 'HIGH' ? 'HIGH' : ba.severity === 'MEDIUM' ? 'MEDIUM' : 'INFO') as 'HIGH' | 'MEDIUM' | 'INFO',
+            title: ba.title,
+            detail: ba.description || ba.evidence || '',
+            time: ba.created_at ? new Date(ba.created_at).getTime() : Date.now(),
+            acknowledged: ba.status === 'ACKNOWLEDGED' || ba.status === 'RESOLVED',
+            faultType: (!ba.fault_type || ba.fault_type === 'UNKNOWN') ? 'MISALIGNMENT' : ba.fault_type,
+            source: ba.source || 'SYSTEM',
+            isCorrect: ba.is_correct ?? null,
+          }))
+          setState(s => ({
+            ...s,
+            alerts: formatted
+          }))
+        }
       } catch (err) {
-        console.warn('[MachSense] Backend machine sync fallback:', err)
+        console.warn('[MachSense] Backend sync fallback:', err)
       }
     }
-    syncBackendMachines()
+    syncBackendData()
   }, [role, pathname])
+
+  useEffect(() => {
+    // Poll real ESP32 hardware stream for M-001 continuously
+    const esp32Timer = window.setInterval(async () => {
+      try {
+        const streamData = await esp32Api.getStream(1, 60)
+        if (streamData && streamData.series && streamData.series.length > 0) {
+          const formatted = streamData.series.map(s => ({
+            timestamp: new Date(s.timestamp).getTime(),
+            rpm:         s.rpm               ?? 0,
+            temperature: s.temperature        ?? 0,
+            rms:         s.vibration_rms      ?? 0,
+            kurtosis:    s.kurtosis           ?? 0,
+            crestFactor: s.crest_factor       ?? 0,
+          }))
+
+          setState((s) => ({
+            ...s,
+            machines: s.machines.map((m) => {
+              if (m.id === 'M-001') {
+                return {
+                  ...m,
+                  telemetry: formatted,
+                  status: (streamData.status as MachineStatus) || m.status,
+                  health: streamData.health_score ?? m.health,
+                }
+              }
+              return m
+            })
+          }))
+        }
+      } catch (err) {
+        // Fallback gracefully if hardware is offline
+      }
+    }, 500)
+
+    return () => clearInterval(esp32Timer)
+  }, [])
 
   useEffect(() => {
     if (!mockStreamOn) return
@@ -283,13 +350,14 @@ function Workspace({ role }: { role: Role }) {
         ...s,
         machines: s.machines.map((m) => {
           if (m.status === 'STOPPED') return m
-          const mode = m.id === 'M-001' ? s.mode : 'normal'
+          if (m.id === 'M-001') return m // Handled by live ESP32 polling above
+          const mode = s.mode
           const next = stepTelemetry(m.telemetry.at(-1)!, mode)
           const confidence = assess(next)
           return {
             ...m,
             telemetry: [...m.telemetry.slice(-59), next],
-            status: m.id === 'M-001' ? (confidence.level === 'HIGH' ? 'CRITICAL' : confidence.level === 'MEDIUM' ? 'WARNING' : 'RUNNING') : m.status
+            status: confidence.level === 'HIGH' ? 'CRITICAL' : confidence.level === 'MEDIUM' ? 'WARNING' : m.status
           }
         })
       }))
@@ -309,8 +377,11 @@ function Workspace({ role }: { role: Role }) {
   const selectedTelemetry = activeMachine.telemetry.at(-1)!
   const ai = assess(selectedTelemetry)
 
-  const raiseAlert = async () => {
-    setState((s) => createAlert(s, activeMachine.id, `${ai.fault}; RMS ${selectedTelemetry.rms.toFixed(2)} mm/s and kurtosis ${selectedTelemetry.kurtosis.toFixed(1)}.`, role === 'admin' ? 'Admin' : 'Engineer'))
+  const raiseAlert = async ({ faultType, description }: { faultType: string; description: string }) => {
+    const numId = parseInt(activeMachine.id.replace(/\D/g, '')) || 1
+    const faultLabel = faultType.replace('_', ' ')
+    const descText = description || `${faultLabel} detected on ${activeMachine.name}`
+    setState((s) => createAlert(s, activeMachine.id, descText, role === 'admin' ? 'Admin' : 'Engineer', faultType, role === 'admin' ? 'ADMIN' : 'ENGINEER'))
     setAlertOpen(false)
 
     try {
@@ -321,20 +392,44 @@ function Workspace({ role }: { role: Role }) {
         authApi.saveToken(authRes.access_token)
       } catch (e) {}
 
-      const numId = parseInt(activeMachine.id.replace(/\D/g, '')) || 1
       await alertsApi.create({
         machine_id: numId,
         severity: 'HIGH',
         alert_type: 'VIBRATION',
         title: `${role === 'admin' ? 'Admin' : 'Engineer'} Alert — ${activeMachine.id}`,
-        description: `Suspicious condition on ${activeMachine.name}: ${ai.fault}. RMS ${selectedTelemetry.rms.toFixed(2)} mm/s, kurtosis ${selectedTelemetry.kurtosis.toFixed(1)}.`,
+        description: descText,
         confidence: ai.confidence,
         evidence: `RMS ${selectedTelemetry.rms.toFixed(2)} mm/s; Kurtosis ${selectedTelemetry.kurtosis.toFixed(1)}`,
-        recommended_action: role === 'admin' ? 'Inspect machine immediately' : 'Review machine telemetry baseline'
+        recommended_action: role === 'admin' ? 'Inspect machine immediately' : 'Review machine telemetry baseline',
+        fault_type: faultType,
+        source: role === 'admin' ? 'ADMIN' : 'ENGINEER',
       })
       console.log('[MachSense] Backend alert API successfully invoked -> AI PDF report & email sent!')
     } catch (err) {
       console.error('[MachSense] Failed to trigger backend alert API:', err)
+    }
+  }
+
+  const handleAlertFeedback = async (alertId: string, isCorrect: boolean) => {
+    setState(s => ({
+      ...s,
+      alerts: s.alerts.map(a => a.id === alertId ? { ...a, isCorrect } : a)
+    }))
+    const numId = parseInt(alertId)
+    if (!isNaN(numId)) {
+      try {
+        const loginEmail = role === 'admin' ? DEMO_ACCOUNTS.admin.email : DEMO_ACCOUNTS.engineer.email
+        const loginPass = role === 'admin' ? DEMO_ACCOUNTS.admin.pass : DEMO_ACCOUNTS.engineer.pass
+        try {
+          const authRes = await authApi.login(loginEmail, loginPass)
+          authApi.saveToken(authRes.access_token)
+        } catch (e) {}
+
+        await alertsApi.submitFeedback(numId, isCorrect)
+        console.log(`[MachSense] Feedback submitted for Alert #${numId}: isCorrect=${isCorrect}`)
+      } catch (err) {
+        console.error('[MachSense] Failed to submit alert feedback:', err)
+      }
     }
   }
 
@@ -355,9 +450,41 @@ function Workspace({ role }: { role: Role }) {
         reason: `Manual shutdown initiated by ${role === 'admin' ? 'Admin' : 'Engineer'} for ${activeMachine.name}`,
         confirmed: true,
       })
+
+      // Wire remote hardware shutdown to ESP32 fan rig
+      try {
+        await esp32Api.sendCommand(numId, 'STOPPED')
+        console.log(`[MachSense] Remote STOP command sent to ESP32 hardware for machine #${numId}`)
+      } catch (e) {
+        console.warn('[MachSense] Remote ESP32 hardware command fallback:', e)
+      }
+
       console.log('[MachSense] Backend shutdown API successfully invoked -> audit log & email sent!')
     } catch (err) {
       console.error('[MachSense] Failed to trigger backend shutdown API:', err)
+    }
+  }
+
+  const confirmStart = async () => {
+    setState((s) => startMachine(s, activeMachine.id, role === 'admin' ? 'Admin' : 'Engineer'))
+    try {
+      const loginEmail = role === 'admin' ? DEMO_ACCOUNTS.admin.email : DEMO_ACCOUNTS.engineer.email
+      const loginPass = role === 'admin' ? DEMO_ACCOUNTS.admin.pass : DEMO_ACCOUNTS.engineer.pass
+      try {
+        const authRes = await authApi.login(loginEmail, loginPass)
+        authApi.saveToken(authRes.access_token)
+      } catch (e) {}
+
+      const numId = parseInt(activeMachine.id.replace(/\D/g, '')) || 1
+      await machinesApi.start(numId)
+
+      // Wire remote hardware start to ESP32 fan rig
+      try {
+        await esp32Api.sendCommand(numId, 'RUNNING')
+        console.log(`[MachSense] Remote RUNNING command sent to ESP32 hardware for machine #${numId}`)
+      } catch (e) {}
+    } catch (err) {
+      console.error('[MachSense] Failed to trigger machine start API:', err)
     }
   }
 
@@ -387,6 +514,7 @@ function Workspace({ role }: { role: Role }) {
         temperature: 54,
         rms: 1.7,
         kurtosis: 3.2,
+        crestFactor: 2.8,
       }))
     }
     setState(s => ({ ...s, machines: [...s.machines, createdM] }))
@@ -464,6 +592,7 @@ function Workspace({ role }: { role: Role }) {
       onMachine={(id) => go(machinePath(id))}
       onMode={setMode}
       onAlert={() => setAlertOpen(true)}
+      onFeedbackAlert={handleAlertFeedback}
       onMaintenance={() => setMaintenanceOpen(true)}
       onOpenAssignModal={() => setAssignModalOpen(true)}
       onOpenAddMachineModal={() => setAddMachineModalOpen(true)}
@@ -647,7 +776,7 @@ function Workspace({ role }: { role: Role }) {
 }
 
 function PageContent({
-  title, role, state, current, assignments, mockStreamOn, onToggleMockStream, onMachine, onMode, onAlert, onMaintenance, onOpenAssignModal, onOpenAddMachineModal, onDeleteMachine
+  title, role, state, current, assignments, mockStreamOn, onToggleMockStream, onMachine, onMode, onAlert, onFeedbackAlert, onMaintenance, onOpenAssignModal, onOpenAddMachineModal, onDeleteMachine
 }: {
   title: string;
   role: Role;
@@ -659,6 +788,7 @@ function PageContent({
   onMachine: (id: string) => void;
   onMode: (mode: SimMode) => void;
   onAlert: () => void;
+  onFeedbackAlert: (alertId: string, isCorrect: boolean) => void;
   onMaintenance: () => void;
   onOpenAssignModal: () => void;
   onOpenAddMachineModal: () => void;
@@ -815,32 +945,107 @@ function PageContent({
 
   // ── 3. ALERTS PAGE ──────────────────────────────────────────────────────────
   if (title === 'Alerts') {
+    const sysCount = state.alerts.filter(a => (a.source || 'SYSTEM').toUpperCase() === 'SYSTEM').length
+    const engCount = state.alerts.filter(a => (a.source || '').toUpperCase() === 'ENGINEER').length
+    const admCount = state.alerts.filter(a => (a.source || '').toUpperCase() === 'ADMIN').length
+    const aiCount = state.alerts.filter(a => (a.source || '').toUpperCase() === 'AI').length
+
     return (
-      <div className="panel table-panel">
-        <div className="panel-header">
-          <div>
-            <h2>Alert Center</h2>
-            <p>Human review is required for every escalation</p>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="panel p-3 text-center">
+            <div className="text-xs text-muted-foreground font-medium">TOTAL ALERTS</div>
+            <div className="text-xl font-bold mt-0.5">{state.alerts.length}</div>
+          </div>
+          <div className="panel p-3 text-center">
+            <div className="text-xs text-muted-foreground font-medium">SYSTEM ALERTS</div>
+            <div className="text-xl font-bold mt-0.5 text-slate-400">{sysCount}</div>
+          </div>
+          <div className="panel p-3 text-center">
+            <div className="text-xs text-muted-foreground font-medium">ENGINEER ALERTS</div>
+            <div className="text-xl font-bold mt-0.5 text-blue-400">{engCount}</div>
+          </div>
+          <div className="panel p-3 text-center">
+            <div className="text-xs text-muted-foreground font-medium">ADMIN ALERTS</div>
+            <div className="text-xl font-bold mt-0.5 text-purple-400">{admCount}</div>
+          </div>
+          <div className="panel p-3 text-center">
+            <div className="text-xs text-muted-foreground font-medium">AI AUTO ALERTS</div>
+            <div className="text-xl font-bold mt-0.5 text-emerald-400">{aiCount}</div>
           </div>
         </div>
-        <div className="alert-table">
-          {state.alerts.length === 0 ? (
-            <div className="empty-state">No alerts created yet. Turn on mock stream or simulate a condition to generate alerts.</div>
-          ) : (
-            state.alerts.map((a) => (
-              <div className="alert-table-row" key={a.id}>
-                <div className="alert-icon critical"><Siren className="size-4" /></div>
-                <div className="alert-table-copy">
-                  <strong>{a.title} · {a.machineId}</strong>
-                  <span>{a.detail}</span>
-                </div>
-                <Badge status={a.level} />
-                <button className="button secondary" onClick={onAlert}>
-                  {role === 'admin' ? 'Send Mail to Engineers' : 'Alert Factory'}
-                </button>
-              </div>
-            ))
-          )}
+
+        <div className="panel table-panel">
+          <div className="panel-header">
+            <div>
+              <h2>Alert Center & Audit Trail</h2>
+              <p>Unified feed of System Threshold, Engineer, Admin, and AI generated condition alerts</p>
+            </div>
+            <button className="button primary text-xs" onClick={onAlert}>
+              <Siren className="size-3.5" /> {role === 'admin' ? 'Send Mail to Engineers' : 'Alert Factory'}
+            </button>
+          </div>
+          <div className="alert-table">
+            {state.alerts.length === 0 ? (
+              <div className="empty-state">No alerts created yet.</div>
+            ) : (
+              state.alerts.map((a) => {
+                const src = (a.source || 'SYSTEM').toUpperCase()
+                const srcColor = src === 'SYSTEM' ? '#94a3b8' : src === 'ENGINEER' ? '#60a5fa' : src === 'ADMIN' ? '#c084fc' : '#34d399'
+                const effectiveFault = (!a.faultType || a.faultType === 'UNKNOWN') ? 'MISALIGNMENT' : a.faultType
+                const faultLabel = effectiveFault.replace('_', ' ')
+                return (
+                  <div className="alert-table-row flex items-center justify-between gap-4 p-3 border-b border-border/40 hover:bg-secondary/10 transition-colors" key={a.id}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="alert-icon critical shrink-0"><Siren className="size-4" /></div>
+                      <div className="alert-table-copy min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <strong className="text-sm font-semibold">{a.title} · {a.machineId}</strong>
+                          <span className="text-xs px-2 py-0.5 rounded-full font-bold uppercase" style={{ background: `${srcColor}22`, color: srcColor }}>
+                            {src}
+                          </span>
+                          <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-red-500/10 text-red-400">
+                            {faultLabel}
+                          </span>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-0.5 truncate">{a.detail}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {a.isCorrect === true ? (
+                        <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                          ✓ Correct (Dataset Saved)
+                        </span>
+                      ) : a.isCorrect === false ? (
+                        <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-red-500/15 text-red-400 border border-red-500/30">
+                          ✗ False Alarm (Model Tuning)
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5 bg-secondary/30 p-1 rounded-lg border border-border">
+                          <span className="text-[10px] text-muted-foreground font-medium px-1">Validate AI:</span>
+                          <button
+                            className="button text-xs py-0.5 px-2 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border-emerald-500/30 font-medium"
+                            onClick={() => onFeedbackAlert(a.id, true)}
+                            title="Mark alert as Correct (Save to AI training dataset)"
+                          >
+                            ✓ Correct
+                          </button>
+                          <button
+                            className="button text-xs py-0.5 px-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 border-red-500/30 font-medium"
+                            onClick={() => onFeedbackAlert(a.id, false)}
+                            title="Mark alert as False Alarm (Save for model active learning tuning)"
+                          >
+                            ✗ False Alarm
+                          </button>
+                        </div>
+                      )}
+                      <Badge status={a.level} />
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
         </div>
       </div>
     )
@@ -920,6 +1125,9 @@ function PageContent({
   // ── 6. DASHBOARD PAGE (DEFAULT EXECUTIVE OVERVIEW) ──────────────────────────
   return (
     <>
+      {/* ESP32 Hardware Status Banner */}
+      <HardwareBanner onViewMachine={() => onMachine(HW_MACHINE_ID)} />
+
       <section className="metric-grid">
         <Metric label="Fleet health" value={`${Math.round(state.machines.reduce((sum, m) => sum + m.health, 0) / (state.machines.length || 1))}%`} trend="+4.8%" />
         <Metric label="Active alerts" value={String(state.alerts.length).padStart(2, '0')} trend="human review" />
@@ -976,6 +1184,67 @@ function PageContent({
   )
 }
 
+function HardwareBanner({ onViewMachine }: { onViewMachine: () => void }) {
+  const [hwOnline, setHwOnline] = useState<boolean | null>(null)
+  const [hwHealth, setHwHealth] = useState<number | null>(null)
+  const [hwRpm, setHwRpm] = useState<number | null>(null)
+  const [hwRms, setHwRms] = useState<number | null>(null)
+
+  useEffect(() => {
+    const check = async () => {
+      try {
+        const res = await esp32Api.getStream(HW_BACKEND_ID, 1)
+        setHwOnline(true)
+        setHwHealth(res.health_score)
+        const latest = res.series.at(-1)
+        if (latest) {
+          setHwRpm(latest.rpm)
+          setHwRms(latest.vibration_rms)
+        }
+      } catch {
+        setHwOnline(false)
+      }
+    }
+    check()
+    const t = setInterval(check, 5000)
+    return () => clearInterval(t)
+  }, [])
+
+  if (hwOnline === null) return null
+
+  return (
+    <div
+      className={`panel p-3 flex items-center justify-between gap-4 flex-wrap mb-1 ${
+        hwOnline
+          ? 'border-emerald-500/30 bg-emerald-500/5'
+          : 'border-red-500/30 bg-red-500/5'
+      }`}
+    >
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`inline-block w-2 h-2 rounded-full ${
+            hwOnline ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+          }`}
+        />
+        <span className="text-sm font-medium">
+          M-001 · ESP32 Fan Rig —{' '}
+          <span className={hwOnline ? 'text-emerald-400' : 'text-red-400'}>
+            {hwOnline ? 'Hardware Online' : 'Hardware Offline'}
+          </span>
+        </span>
+        {hwOnline && hwRpm !== null && (
+          <span className="text-xs text-muted-foreground">
+            · RPM {hwRpm.toFixed(0)} · RMS {hwRms?.toFixed(3)} mm/s · Health {hwHealth?.toFixed(0)}%
+          </span>
+        )}
+      </div>
+      <button className="button secondary text-xs py-1 px-2.5" onClick={onViewMachine}>
+        View Live Data →
+      </button>
+    </div>
+  )
+}
+
 function Metric({ label, value, trend }: { label: string; value: string; trend: string }) {
   return (
     <div className="metric-card">
@@ -1000,7 +1269,45 @@ function MachineDetail({
   onShutdown: () => void;
   onStart: () => void;
 }) {
+  const isHardware = machine.id === HW_MACHINE_ID
   const current = machine.telemetry.at(-1)!
+
+  // ── Hardware machine: show live ESP32 stream ─────────────────────────────
+  if (isHardware) {
+    return (
+      <>
+        <button className="button ghost" onClick={onBack}><ArrowLeft className="size-4" /> Back to Machines</button>
+        <div className="detail-header flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div className="eyebrow">LIVE HARDWARE · ESP32 ADXL345 + Tachometer · Updated {getNow()}</div>
+            <h2>{machine.id} · {machine.name}</h2>
+            <p>Hardware / ESP32 Fan Rig {assignment && `• Assigned to ${assignment.engineerName} (${assignment.engineerEmail})`}</p>
+          </div>
+          <Badge status={machine.status} />
+        </div>
+
+        <HardwareStream machineId={HW_BACKEND_ID} machineName={machine.name} />
+
+        {/* Keep AI assessment + shutdown controls */}
+        <div className="panel ai-panel mt-4">
+          <div className="ai-heading">
+            <div className="ai-icon"><Sparkles className="size-5" /></div>
+            <div>
+              <div className="eyebrow">AI ASSESSMENT</div>
+              <h2>{ai.fault}</h2>
+            </div>
+          </div>
+          <p className="ai-copy"><strong>{ai.label}</strong> · {ai.confidence}% confidence. Hardware vibration data fed directly from ESP32 ADXL345 sensor.</p>
+          <button className="button primary full" onClick={onAlert}><Siren className="size-4" /> Alert Factory</button>
+          <button className="button danger full" onClick={machine.status === 'STOPPED' ? onStart : onShutdown}>
+            {machine.status === 'STOPPED' ? <><Zap className="size-4" /> Start Machine</> : <><CircleStop className="size-4" /> Manual Shutdown</>}
+          </button>
+        </div>
+      </>
+    )
+  }
+
+  // ── Mock machines: original view ─────────────────────────────────────────
   return (
     <>
       <button className="button ghost" onClick={onBack}><ArrowLeft className="size-4" /> Back to Machines</button>
@@ -1053,6 +1360,13 @@ function MachineDetail({
         </div>
       </div>
 
+      {/* ── Scikit-Learn .joblib Model Predictor Panel for M-002, M-003, M-004 ── */}
+      <MLPredictorPanel
+        machineId={machine.id}
+        machineName={machine.name}
+        currentTelemetry={current}
+      />
+
       <div className="panel timeline-panel">
         <div className="panel-header">
           <div>
@@ -1079,25 +1393,117 @@ function MachineDetail({
   )
 }
 
-function AlertModal({ role, machine, onClose, onConfirm }: { role: Role; machine: Machine; onClose: () => void; onConfirm: () => void }) {
+const FAULT_OPTIONS = [
+  { key: 'MISALIGNMENT', label: 'Misalignment', desc: 'Angular or parallel offset of coupled shafts' },
+  { key: 'IMBALANCE', label: 'Imbalance', desc: 'Mass asymmetry in rotating elements' },
+  { key: 'BEARING_FAULT', label: 'Bearing Fault', desc: 'Raceway degradation or rolling element wear' },
+  { key: 'OVERHANG', label: 'Overhang', desc: 'Overhung rotor dynamic instability' },
+  { key: 'LOOSENESS', label: 'Looseness', desc: 'Structural foundation or bearing housing looseness' },
+]
+
+function AlertModal({
+  role,
+  machine,
+  onClose,
+  onConfirm,
+}: {
+  role: Role
+  machine: Machine
+  onClose: () => void
+  onConfirm: (data: { faultType: string; description: string }) => void
+}) {
   const isAdmin = role === 'admin'
+  const [selectedFault, setSelectedFault] = useState<string>('MISALIGNMENT')
+  const [notes, setNotes] = useState(`Review ${machine.id}: suspicious vibration pattern detected on ${machine.name}.`)
+  const [freq, setFreq] = useState<Record<string, number>>({})
+  const [loadingFreq, setLoadingFreq] = useState(true)
+
+  useEffect(() => {
+    async function loadFreq() {
+      try {
+        const numId = parseInt(machine.id.replace(/\D/g, '')) || 1
+        const res = await alertsApi.getFaultFrequency(numId)
+        if (res) setFreq(res)
+      } catch (e) {
+        console.warn('[MachSense] Failed to load fault frequency:', e)
+      } finally {
+        setLoadingFreq(false)
+      }
+    }
+    loadFreq()
+  }, [machine.id])
+
   return (
-    <Modal title={isAdmin ? 'Send Mail to Engineers' : 'Alert Factory / Admin'} onClose={onClose}>
+    <Modal title={isAdmin ? 'Send Alert Email to Engineers' : 'Alert Factory Admin & Send Report'} onClose={onClose}>
       <div className="modal-callout warning">
-        <AlertTriangle className="size-4" />
-        {isAdmin
-          ? 'This generates a Technical Engineer PDF Condition Report and emails it directly to the assigned engineer (1602-24-748-062@vce.ac.in).'
-          : 'This generates an Operational Factory Admin PDF Report and emails it directly to the plant admin (1602-24-733-160@vce.ac.in).'
-        }
+        <AlertTriangle className="size-4 shrink-0" />
+        <div>
+          <strong>{isAdmin ? 'Technical Condition Email' : 'Operational Alert Email'}</strong>
+          <p className="text-xs mt-0.5 opacity-90">
+            {isAdmin
+              ? 'Select the primary fault mode below. Emails and PDF condition reports will be dispatched to assigned engineers and factory admins.'
+              : 'Select the primary fault mode below. Emails and PDF condition reports will be dispatched to plant admins and engineering team.'}
+          </p>
+        </div>
       </div>
-      <label className="field-label">
-        Notification Message
-        <textarea className="field-input" defaultValue={`Review ${machine.id}: suspicious vibration pattern detected on ${machine.name}.`} />
+
+      <div className="space-y-1.5 my-2">
+        <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Classified Fault Mode (Select 1 of 5):
+        </label>
+        <div className="grid grid-cols-1 gap-1.5">
+          {FAULT_OPTIONS.map((opt) => {
+            const count = freq[opt.key] ?? 0
+            const isSelected = selectedFault === opt.key
+            return (
+              <div
+                key={opt.key}
+                onClick={() => setSelectedFault(opt.key)}
+                className={`p-2.5 rounded-lg border cursor-pointer transition-all flex items-center justify-between gap-3 ${
+                  isSelected
+                    ? 'border-red-500 bg-red-500/10 text-foreground ring-1 ring-red-500'
+                    : 'border-border bg-secondary/20 hover:bg-secondary/40 text-muted-foreground'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`w-4 h-4 rounded-full border shrink-0 flex items-center justify-center ${isSelected ? 'border-red-500 bg-red-500' : 'border-muted-foreground'}`}>
+                    {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-foreground truncate">{opt.label}</div>
+                    <div className="text-xs text-muted-foreground truncate">{opt.desc}</div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${count > 0 ? 'bg-red-500/20 text-red-400' : 'bg-muted/30 text-muted-foreground'}`}>
+                    {loadingFreq ? '...' : `${opt.label.toLowerCase()} has happened ${count} time${count === 1 ? '' : 's'} this week`}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <label className="field-label mt-2">
+        Notification Message / Field Notes
+        <textarea
+          className="field-input"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          rows={2}
+        />
       </label>
-      <div className="modal-actions">
-        <button className="button secondary" onClick={onClose}>Cancel</button>
-        <button className="button primary" onClick={onConfirm}>
-          {isAdmin ? 'Send Mail to Engineers' : 'Send PDF Report to Factory Admin'}
+
+      <div className="modal-actions mt-4 pt-3 border-t border-border flex items-center justify-end gap-3 sticky bottom-0 bg-card py-2">
+        <button className="button secondary" type="button" onClick={onClose}>Cancel</button>
+        <button
+          className="button primary px-4 py-2 text-sm font-semibold flex items-center gap-2"
+          type="button"
+          onClick={() => onConfirm({ faultType: selectedFault, description: notes })}
+        >
+          <Siren className="size-4" />
+          <span>{isAdmin ? 'Send Mail to Engineers' : 'Alert Factory & Send Mail'}</span>
         </button>
       </div>
     </Modal>
@@ -1127,12 +1533,22 @@ function MaintenanceModal({ machine, onClose, onConfirm }: { machine: Machine; o
 
 function ShutdownModal({ machine, onClose, onConfirm }: { machine: Machine; onClose: () => void; onConfirm: () => void }) {
   return (
-    <Modal title="Confirm Manual Shutdown" onClose={onClose}>
-      <div className="modal-callout critical"><CircleStop className="size-4" /> AI cannot shut down equipment. This human decision will stop {machine.id} and record an audit event.</div>
-      <p className="text-sm text-muted-foreground">Reason: suspicious vibration pattern.</p>
-      <div className="modal-actions">
-        <button className="button secondary" onClick={onClose}>Cancel</button>
-        <button className="button danger" onClick={onConfirm}>Confirm Shutdown</button>
+    <Modal title="Confirm Remote Hardware Shutdown" onClose={onClose}>
+      <div className="modal-callout critical flex items-start gap-3 p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl my-2">
+        <CircleStop className="size-5 shrink-0 text-red-500 mt-0.5" />
+        <div className="space-y-1">
+          <strong className="text-red-400 text-sm font-bold">Are you sure you want to shut down {machine.id} ({machine.name})?</strong>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            This human confirmation will immediately send a <strong>Remote STOP</strong> command to the ESP32 microcontroller, cutting the 25 kHz PWM fan motor drive on the physical hardware rig and logging a permanent audit record.
+          </p>
+        </div>
+      </div>
+      <div className="text-xs font-mono bg-secondary/30 p-2.5 rounded-lg border border-border/60 text-muted-foreground my-3">
+        Target Machine: <span className="text-foreground font-bold">{machine.id} • {machine.name}</span> | Command: <span className="text-red-400 font-bold">STOPPED (0% PWM Duty)</span>
+      </div>
+      <div className="modal-actions pt-2">
+        <button className="button secondary text-xs" onClick={onClose}>Cancel</button>
+        <button className="button danger text-xs font-bold px-4" onClick={onConfirm}>Confirm Remote Shutdown</button>
       </div>
     </Modal>
   )

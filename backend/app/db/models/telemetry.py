@@ -11,6 +11,7 @@ class Telemetry(Base):
 
     rpm = Column(Float, nullable=True)
     temperature = Column(Float, nullable=True)
+    humidity = Column(Float, nullable=True)
     accel_x = Column(Float, nullable=True)
     accel_y = Column(Float, nullable=True)
     accel_z = Column(Float, nullable=True)

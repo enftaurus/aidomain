@@ -9,4 +9,5 @@ from app.routers import (
     telemetry,
     recommendations,
     audit,
+    esp32,
 )
